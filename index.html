@@ -39,7 +39,7 @@ h1{font-size:44px;line-height:1.08;font-weight:600;margin:0 0 10px;letter-spacin
 .bar .cnt{margin-left:auto;color:var(--mut);font-size:12px}
 .tw{overflow-x:auto;background:var(--card);border-radius:18px;box-shadow:var(--shadow)}
 table{border-collapse:collapse;width:100%;min-width:1120px}
-th,td{padding:11px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+th,td{padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
 tbody tr:last-child td{border-bottom:0}
 th{color:var(--mut);font-weight:500;font-size:12px;text-align:left;cursor:pointer;user-select:none}
 th:hover{color:var(--fg)}
@@ -47,7 +47,10 @@ th:hover{color:var(--fg)}
 th[aria-sort]{color:var(--fg)}
 th[aria-sort=ascending]::after{content:" ↑"}th[aria-sort=descending]::after{content:" ↓"}
 tbody tr:hover{background:var(--soft)}
-td.name{font-weight:600}td.sym{color:var(--mut)}
+td.name{font-weight:600}
+.tk{display:inline-flex;align-items:center;gap:10px}
+.ico,.ph{width:24px;height:24px;border-radius:50%;background:var(--soft);flex:none;object-fit:cover}
+.ph{display:none;align-items:center;justify-content:center;color:var(--mut);font-size:11px;font-weight:600}td.sym{color:var(--mut)}
 .chip{display:inline-block;padding:2px 10px;border-radius:980px;background:var(--soft);font-size:12px}
 .hot{color:var(--hot);font-weight:600}.up{color:var(--up)}.dn{color:var(--dn)}
 .flag{color:var(--warn);font-size:12px}.ok{color:var(--ok)}
@@ -134,7 +137,7 @@ async function loadAlpha(){
   const res=await j(ALPHA),byS={};
   for(const t of res.data){const s=t.symbol.toUpperCase();if(!M[s])continue;if(!byS[s]||+t.marketCap>+byS[s].marketCap)byS[s]=t}
   for(const s of SYMS){const a=byS[s],x=M[s];if(!a){x.alpha=false;continue}
-    x.alpha=true;x.name=NAMES[s]||a.name||s;x.chain=a.chainName||"–";x.av=a.volume24h!=null?a.volume24h/1e6:null;x.off=a.offline?1:0;
+    x.alpha=true;x.name=NAMES[s]||a.name||s;x.icon=a.iconUrl||null;x.chain=a.chainName||"–";x.av=a.volume24h!=null?a.volume24h/1e6:null;x.off=a.offline?1:0;
     const p=+a.price;x.circ=p?a.marketCap/p:null;x.tot=p?a.fdv/p:null;
     if(x.px==null){x.px=p||null}
     if(!x.circ){x.mc=a.marketCap?a.marketCap/1e6:null;x.fdv=a.fdv?a.fdv/1e6:null}
@@ -162,7 +165,7 @@ function connect(){
 const f2=n=>n==null?"–":n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 const pc=n=>n==null?"–":n.toFixed(1)+"%";
 const fpx=n=>n==null?"–":n>=1?n.toFixed(3):n>=0.01?n.toFixed(5):n.toPrecision(4);
-let sk="mc",asc=true,prev={},loaded=false,failMsg="";
+let sk="mc",asc=true,loaded=false,failMsg="";
 function chains(){const sel=$("chain"),cur=sel.value,cs=[...new Set(SYMS.map(s=>M[s].chain))].sort();
   sel.innerHTML='<option value="">全部公链</option>'+cs.map(c=>`<option>${c}</option>`).join("");sel.value=cur}
 function status(){
@@ -170,14 +173,45 @@ function status(){
   $("dot").className="dot "+(wsOk?"live":"err");
   $("st").textContent=wsOk?"实时推送中 · 最新 "+(lastPush?lastPush.toLocaleTimeString():"–"):"推送断开，正在重连…";
 }
+const rowEl={};
+function mkRow(){
+  const tr=document.createElement("tr");
+  tr.innerHTML='<td class="name"><span class="tk"><img class="ico" alt="" referrerpolicy="no-referrer"><span class="ph"></span><span class="nm"></span></span></td><td class="sym"></td><td><span class="chip"></span></td>'+'<td class="num"></td>'.repeat(9)+'<td></td>';
+  const img=tr.querySelector("img"),ph=tr.querySelector(".ph");
+  img.onerror=()=>{img.style.display="none";ph.style.display="inline-flex"};
+  return tr;
+}
+function setCell(td,txt,flash){
+  const p=td.textContent;if(p===txt)return;td.textContent=txt;
+  if(!flash||!p||p==="–")return;
+  const a=parseFloat(p.replace(/,/g,"")),b=parseFloat(txt.replace(/,/g,""));if(!(a===a&&b===b)||a===b)return;
+  td.classList.remove("fu","fd");void td.offsetWidth;td.classList.add(b>a?"fu":"fd");
+}
+function upRow(x){
+  const tr=rowEl[x.sym]||(rowEl[x.sym]=mkRow()),c=tr.children;
+  const nm=tr.querySelector(".nm");if(nm.textContent!==x.name)nm.textContent=x.name;
+  const img=tr.querySelector("img"),ph=tr.querySelector(".ph");ph.textContent=x.sym[0];
+  if(x.icon){if(img.dataset.u!==x.icon){img.dataset.u=x.icon;img.style.display="";ph.style.display="none";img.src=x.icon}}
+  else{img.style.display="none";ph.style.display="inline-flex"}
+  setCell(c[1],x.sym);const chip=c[2].firstChild;if(chip.textContent!==x.chain)chip.textContent=x.chain;
+  setCell(c[3],fpx(x.px),1);
+  setCell(c[4],x.chg==null?"–":(x.chg>0?"+":"")+x.chg.toFixed(2)+"%");c[4].className="num "+(x.chg>0?"up":x.chg<0?"dn":"");
+  setCell(c[5],f2(x.mc),1);setCell(c[6],f2(x.fdv),1);setCell(c[7],f2(x.oi),1);
+  setCell(c[8],pc(x.oimc),1);c[8].classList.toggle("hot",x.oimc>50);
+  setCell(c[9],f2(x.fv),1);setCell(c[10],f2(x.av));setCell(c[11],pc(x.vmc),1);
+  const st=(x.alpha?'<span class="ok">Alpha ✓</span>':'<span class="flag">Alpha 无数据</span>')+" "+(x.perp?'<span class="ok">合约 ✓</span>':'<span class="flag">合约无数据</span>')+(x.off?' <span class="flag">· Alpha 标记 offline</span>':"");
+  if(tr.dataset.st!==st){tr.dataset.st=st;c[12].innerHTML=st}
+  return tr;
+}
+let orderKey="";
 function draw(){
   if(!loaded)return;
   const R=SYMS.map(s=>M[s]),q=$("q").value.trim().toLowerCase(),c=$("chain").value;
   const rows=R.filter(x=>(!q||(x.name+" "+x.sym).toLowerCase().includes(q))&&(!c||x.chain===c))
     .sort((a,b)=>{const u=a[sk],v=b[sk];if(u==null)return 1;if(v==null)return -1;return (typeof u==="string"?u.localeCompare(v):u-v)*(asc?1:-1)});
-  const fl=(x,k,txt)=>{const p=prev[x.sym+k];prev[x.sym+k]=txt;if(p===undefined||p===txt)return "";const a=parseFloat(String(p).replace(/,/g,"")),b=parseFloat(String(txt).replace(/,/g,""));return b>a?" fu":b<a?" fd":""};
-  const cell=(x,k,txt,extra)=>`<td class="num${extra||""}${fl(x,k,txt)}">${txt}</td>`;
-  $("tb").innerHTML=rows.length?rows.map(x=>`<tr><td class="name">${x.name}</td><td class="sym">${x.sym}</td><td><span class="chip">${x.chain}</span></td>${cell(x,"px",fpx(x.px))}<td class="num ${x.chg>0?"up":x.chg<0?"dn":""}">${x.chg==null?"–":(x.chg>0?"+":"")+x.chg.toFixed(2)+"%"}</td>${cell(x,"mc",f2(x.mc))}${cell(x,"fdv",f2(x.fdv))}${cell(x,"oi",f2(x.oi))}${cell(x,"oimc",pc(x.oimc),x.oimc>50?" hot":"")}${cell(x,"fv",f2(x.fv))}<td class="num">${f2(x.av)}</td>${cell(x,"vmc",pc(x.vmc))}<td>${x.alpha?'<span class="ok">Alpha ✓</span>':'<span class="flag">Alpha 无数据</span>'} ${x.perp?'<span class="ok">合约 ✓</span>':'<span class="flag">合约无数据</span>'}${x.off?' <span class="flag">· Alpha 标记 offline</span>':""}</td></tr>`).join(""):'<tr><td colspan="13" class="empty">没有符合条件的代币</td></tr>';
+  const els=rows.map(upRow),key=rows.map(x=>x.sym).join(",");
+  if(key!==orderKey){orderKey=key;
+    if(els.length)$("tb").replaceChildren(...els);else $("tb").innerHTML='<tr><td colspan="13" class="empty">没有符合条件的代币</td></tr>'}
   $("cnt").textContent=`显示 ${rows.length} / ${R.length}`;
   const sum=k=>R.reduce((a,x)=>a+(x[k]||0),0);
   $("t-n").textContent=R.length;$("t-mc").textContent=f2(sum("mc"));$("t-oi").textContent=f2(sum("oi"));$("t-v").textContent=f2(sum("fv"));

@@ -37,6 +37,9 @@ td.name{font-weight:600}td.sym{color:var(--mut)}
 .chip{display:inline-block;padding:1px 8px;border-radius:10px;background:var(--soft);border:1px solid var(--line);font-size:12px}
 .hot{color:var(--hot);font-weight:600}.up{color:var(--up)}.dn{color:var(--dn)}
 .flag{color:var(--warn);font-size:12px}.ok{color:var(--ok)}
+.fu{animation:fu 1s ease-out}.fd{animation:fd 1s ease-out}
+@keyframes fu{from{background:rgba(24,160,90,.35)}to{background:transparent}}
+@keyframes fd{from{background:rgba(220,50,40,.35)}to{background:transparent}}
 .empty{padding:30px;text-align:center;color:var(--mut)}
 .notes{margin-top:22px;color:var(--mut);max-width:900px}
 .notes h2{font-size:15px;color:var(--fg);margin:0 0 6px}
@@ -47,7 +50,7 @@ td.name{font-weight:600}td.sym{color:var(--mut)}
 <body>
 <div class="wrap">
 <h1>Binance Alpha &amp; Perp 实时看板</h1>
-<p class="sub">同时在 Binance Alpha 和 U 本位永续合约上线的 73 个代币。数据由你的浏览器直接向 Binance 官方接口请求，每 60 秒刷新一次。</p>
+<p class="sub">同时在 Binance Alpha 和 U 本位永续合约上线的 73 个代币。数据由你的浏览器直接从 Binance 官方接口获取：价格、涨跌和合约成交额通过推送实时更新（约每秒一次），持仓每 30 秒，市值和 FDV 每 60 秒。</p>
 
 <div class="status">
   <span><span class="dot" id="dot"></span><span id="st">正在加载…</span></span>
@@ -83,7 +86,8 @@ td.name{font-weight:600}td.sym{color:var(--mut)}
 <div class="notes">
 <h2>口径说明</h2>
 <ul>
-<li>价格、24h 涨跌、持仓量、合约成交额来自 Binance 合约接口；市值、FDV、Alpha 成交额、公链来自 Binance Alpha 代币列表。</li>
+<li>价格、24h 涨跌、持仓量、合约成交额来自 Binance 合约接口；流通量、总量、Alpha 成交额、公链来自 Binance Alpha 代币列表。</li>
+<li>市值和 FDV 用实时合约价格 × Binance Alpha 给出的流通量和总量计算，所以会随价格实时变动。</li>
 <li>市值按 Binance 认定的流通量计算，可能与 CoinGecko、CoinMarketCap 不同。</li>
 <li>OI/MC = 合约持仓额 ÷ 市值；合约 V/MC = 合约 24h 成交额 ÷ 市值，不含 Alpha 成交。OI/MC 高于 50% 标红。</li>
 <li>公链是 Binance Alpha 上架合约所在的链，不一定是项目的原生链。</li>
@@ -97,64 +101,86 @@ td.name{font-weight:600}td.sym{color:var(--mut)}
 const SYMS="ESPORTS KOMA IN GUA US TRIA AIO SLX LAB APR CYS BULLA VELVET SWARMS INX MYX STAR UAI BLUAI WET TAIKO AIOT DOOD GRIFFAIN SPACE BASED BILL SQD GOAT PIPPIN XNY ON JCT PRL DOS CARV AIN NAORIS BSB BEAT GRVT BTR SIREN ZEST TAKE COLLECT BIRB ALCH RAVE RIVER GWEI TA POWER ACU MEW XAN ZEREBRO IRYS IDOL POPCAT MERL MOODENG ARC TOSHI BAS FOLKS ARX Q CROSS ATH SAFE MAGMA SKR".split(" ");
 const ALPHA="https://www.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list";
 const FAPI="https://fapi.binance.com/fapi/v1/";
+const WS="wss://fstream.binance.com/market/ws/!ticker@arr";
 const NAMES={GRIFFAIN:"GRIFFAIN"};
 const j=u=>fetch(u).then(r=>{if(!r.ok)throw new Error(r.status+" "+u.split("?")[0]);return r.json()});
-
-async function loadData(){
-  const [alphaRes,tick]=await Promise.all([j(ALPHA),j(FAPI+"ticker/24hr")]);
-  const fut=Object.fromEntries(tick.map(t=>[t.symbol,t]));
-  const byS={};
-  for(const t of alphaRes.data){const s=t.symbol.toUpperCase();if(!byS[s]||+t.marketCap>+byS[s].marketCap)byS[s]=t}
-  const ois=await Promise.all(SYMS.map(s=>j(FAPI+"openInterest?symbol="+s+"USDT").then(o=>+o.openInterest).catch(()=>null)));
-  return SYMS.map((s,i)=>{
-    const a=byS[s]||{},f=fut[s+"USDT"];
-    const px=f?+f.lastPrice:(a.price?+a.price:null);
-    const mc=a.marketCap?a.marketCap/1e6:null;
-    const oi=f&&ois[i]!=null?ois[i]*f.lastPrice/1e6:null;
-    const fv=f?f.quoteVolume/1e6:null;
-    return {name:NAMES[s]||a.name||s,sym:s,chain:a.chainName||"–",px,chg:f?+f.priceChangePercent:null,mc,fdv:a.fdv?a.fdv/1e6:null,oi,fv,av:a.volume24h!=null?a.volume24h/1e6:null,oimc:oi!=null&&mc?oi/mc*100:null,vmc:fv!=null&&mc?fv/mc*100:null,off:a.offline?1:0,perp:!!f,alpha:!!byS[s]};
-  });
-}
-
 const $=id=>document.getElementById(id);
+const M={};SYMS.forEach(s=>M[s]={sym:s,name:NAMES[s]||s,chain:"–",px:null,chg:null,mc:null,fdv:null,oiq:null,oi:null,fv:null,av:null,oimc:null,vmc:null,off:0,perp:false,alpha:false,circ:null,tot:null});
+function derive(x){
+  if(x.px!=null&&x.circ)x.mc=x.px*x.circ/1e6;
+  if(x.px!=null&&x.tot)x.fdv=x.px*x.tot/1e6;
+  x.oi=x.oiq!=null&&x.px!=null?x.oiq*x.px/1e6:null;
+  x.oimc=x.oi!=null&&x.mc?x.oi/x.mc*100:null;
+  x.vmc=x.fv!=null&&x.mc?x.fv/x.mc*100:null;
+}
+async function loadAlpha(){
+  const res=await j(ALPHA),byS={};
+  for(const t of res.data){const s=t.symbol.toUpperCase();if(!M[s])continue;if(!byS[s]||+t.marketCap>+byS[s].marketCap)byS[s]=t}
+  for(const s of SYMS){const a=byS[s],x=M[s];if(!a){x.alpha=false;continue}
+    x.alpha=true;x.name=NAMES[s]||a.name||s;x.chain=a.chainName||"–";x.av=a.volume24h!=null?a.volume24h/1e6:null;x.off=a.offline?1:0;
+    const p=+a.price;x.circ=p?a.marketCap/p:null;x.tot=p?a.fdv/p:null;
+    if(x.px==null){x.px=p||null}
+    if(!x.circ){x.mc=a.marketCap?a.marketCap/1e6:null;x.fdv=a.fdv?a.fdv/1e6:null}
+    derive(x)}
+  chains();
+}
+async function loadTicker(){
+  const t=await j(FAPI+"ticker/24hr");
+  for(const f of t){const s=f.symbol.slice(0,-4);if(f.symbol.endsWith("USDT")&&M[s])tick(M[s],+f.lastPrice,+f.priceChangePercent,+f.quoteVolume)}
+}
+function tick(x,px,chg,qv){x.perp=true;x.px=px;x.chg=chg;x.fv=qv/1e6;derive(x)}
+async function loadOI(){
+  await Promise.all(SYMS.map(s=>j(FAPI+"openInterest?symbol="+s+"USDT").then(o=>{M[s].oiq=+o.openInterest;derive(M[s])}).catch(()=>{})));
+}
+let ws,wsOk=false,lastPush=null,dirty=true;
+function connect(){
+  try{ws=new WebSocket(WS)}catch(e){setTimeout(connect,5000);return}
+  ws.onopen=()=>{wsOk=true;status()};
+  ws.onmessage=m=>{let a;try{a=JSON.parse(m.data)}catch(e){return}
+    for(const f of a){const s=f.s&&f.s.endsWith("USDT")?f.s.slice(0,-4):null;if(s&&M[s])tick(M[s],+f.c,+f.P,+f.q)}
+    lastPush=new Date();dirty=true};
+  ws.onclose=()=>{wsOk=false;status();setTimeout(connect,3000)};
+  ws.onerror=()=>{try{ws.close()}catch(e){}};
+}
 const f2=n=>n==null?"–":n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 const pc=n=>n==null?"–":n.toFixed(1)+"%";
 const fpx=n=>n==null?"–":n>=1?n.toFixed(3):n>=0.01?n.toFixed(5):n.toPrecision(4);
-let R=[],sk="mc",asc=true,last=null;
-
+let sk="mc",asc=true,prev={},loaded=false,failMsg="";
+function chains(){const sel=$("chain"),cur=sel.value,cs=[...new Set(SYMS.map(s=>M[s].chain))].sort();
+  sel.innerHTML='<option value="">全部公链</option>'+cs.map(c=>`<option>${c}</option>`).join("");sel.value=cur}
+function status(){
+  if(!loaded){$("dot").className="dot"+(failMsg?" err":"");$("st").textContent=failMsg?"加载失败":"正在加载…";return}
+  $("dot").className="dot "+(wsOk?"live":"err");
+  $("st").textContent=wsOk?"实时推送中 · 最新 "+(lastPush?lastPush.toLocaleTimeString():"–"):"推送断开，正在重连…";
+}
 function draw(){
-  const q=$("q").value.trim().toLowerCase(),c=$("chain").value;
+  if(!loaded)return;
+  const R=SYMS.map(s=>M[s]),q=$("q").value.trim().toLowerCase(),c=$("chain").value;
   const rows=R.filter(x=>(!q||(x.name+" "+x.sym).toLowerCase().includes(q))&&(!c||x.chain===c))
     .sort((a,b)=>{const u=a[sk],v=b[sk];if(u==null)return 1;if(v==null)return -1;return (typeof u==="string"?u.localeCompare(v):u-v)*(asc?1:-1)});
-  $("tb").innerHTML=rows.length?rows.map(x=>`<tr><td class="name">${x.name}</td><td class="sym">${x.sym}</td><td><span class="chip">${x.chain}</span></td><td class="num">${fpx(x.px)}</td><td class="num ${x.chg>0?"up":x.chg<0?"dn":""}">${x.chg==null?"–":(x.chg>0?"+":"")+x.chg.toFixed(2)+"%"}</td><td class="num">${f2(x.mc)}</td><td class="num">${f2(x.fdv)}</td><td class="num">${f2(x.oi)}</td><td class="num${x.oimc>50?" hot":""}">${pc(x.oimc)}</td><td class="num">${f2(x.fv)}</td><td class="num">${f2(x.av)}</td><td class="num">${pc(x.vmc)}</td><td>${x.alpha?'<span class="ok">Alpha ✓</span>':'<span class="flag">Alpha 无数据</span>'} ${x.perp?'<span class="ok">合约 ✓</span>':'<span class="flag">合约无数据</span>'}${x.off?' <span class="flag">· Alpha 标记 offline</span>':""}</td></tr>`).join(""):'<tr><td colspan="13" class="empty">没有符合条件的代币</td></tr>';
-  $("cnt").textContent=R.length?`显示 ${rows.length} / ${R.length}`:"";
+  const fl=(x,k,txt)=>{const p=prev[x.sym+k];prev[x.sym+k]=txt;if(p===undefined||p===txt)return "";const a=parseFloat(String(p).replace(/,/g,"")),b=parseFloat(String(txt).replace(/,/g,""));return b>a?" fu":b<a?" fd":""};
+  const cell=(x,k,txt,extra)=>`<td class="num${extra||""}${fl(x,k,txt)}">${txt}</td>`;
+  $("tb").innerHTML=rows.length?rows.map(x=>`<tr><td class="name">${x.name}</td><td class="sym">${x.sym}</td><td><span class="chip">${x.chain}</span></td>${cell(x,"px",fpx(x.px))}<td class="num ${x.chg>0?"up":x.chg<0?"dn":""}">${x.chg==null?"–":(x.chg>0?"+":"")+x.chg.toFixed(2)+"%"}</td>${cell(x,"mc",f2(x.mc))}${cell(x,"fdv",f2(x.fdv))}${cell(x,"oi",f2(x.oi))}${cell(x,"oimc",pc(x.oimc),x.oimc>50?" hot":"")}${cell(x,"fv",f2(x.fv))}<td class="num">${f2(x.av)}</td>${cell(x,"vmc",pc(x.vmc))}<td>${x.alpha?'<span class="ok">Alpha ✓</span>':'<span class="flag">Alpha 无数据</span>'} ${x.perp?'<span class="ok">合约 ✓</span>':'<span class="flag">合约无数据</span>'}${x.off?' <span class="flag">· Alpha 标记 offline</span>':""}</td></tr>`).join(""):'<tr><td colspan="13" class="empty">没有符合条件的代币</td></tr>';
+  $("cnt").textContent=`显示 ${rows.length} / ${R.length}`;
+  const sum=k=>R.reduce((a,x)=>a+(x[k]||0),0);
+  $("t-n").textContent=R.length;$("t-mc").textContent=f2(sum("mc"));$("t-oi").textContent=f2(sum("oi"));$("t-v").textContent=f2(sum("fv"));
   document.querySelectorAll("th").forEach(th=>{if(th.dataset.k===sk)th.setAttribute("aria-sort",asc?"ascending":"descending");else th.removeAttribute("aria-sort")});
+  status();
 }
-
-let busy=false;
-async function refresh(){
-  if(busy)return;busy=true;
-  try{
-    R=await loadData();last=new Date();
-    const sum=k=>R.reduce((a,x)=>a+(x[k]||0),0);
-    $("t-n").textContent=R.length;$("t-mc").textContent=f2(sum("mc"));$("t-oi").textContent=f2(sum("oi"));$("t-v").textContent=f2(sum("fv"));
-    const sel=$("chain"),cur=sel.value;
-    sel.innerHTML='<option value="">全部公链</option>'+[...new Set(R.map(x=>x.chain))].sort().map(c=>`<option>${c}</option>`).join("");sel.value=cur;
-    $("dot").className="dot live";$("st").textContent="实时 · 更新于 "+last.toLocaleTimeString();
-    $("err").style.display="none";
-    draw();
-  }catch(e){
-    $("dot").className="dot err";
-    $("st").textContent=last?"刷新失败 · 显示的是 "+last.toLocaleTimeString()+" 的数据":"加载失败";
-    $("err").style.display="block";
-    $("err").textContent="无法从 Binance 获取数据（"+e.message+"）。可能是网络问题，或你所在地区无法访问 Binance 接口。页面会在 60 秒后重试。";
-    if(!last)$("tb").innerHTML='<tr><td colspan="13" class="empty">暂无数据</td></tr>';
-  }finally{busy=false}
+function fail(e){failMsg=e.message||String(e);$("err").style.display="block";
+  $("err").textContent="无法从 Binance 获取数据（"+failMsg+"）。可能是网络问题，或你所在地区无法访问 Binance 接口。页面会自动重试。";
+  if(!loaded)$("tb").innerHTML='<tr><td colspan="13" class="empty">暂无数据</td></tr>';status()}
+async function init(){
+  try{await Promise.all([loadAlpha(),loadTicker()]);loaded=true;failMsg="";$("err").style.display="none";dirty=true;draw();loadOI().then(()=>{dirty=true})}
+  catch(e){fail(e);setTimeout(init,10000)}
 }
 document.querySelectorAll("th").forEach(th=>th.addEventListener("click",()=>{const k=th.dataset.k;if(k===sk)asc=!asc;else{sk=k;asc=["name","sym","chain"].includes(k)}draw()}));
 ["q","chain"].forEach(id=>$(id).addEventListener("input",draw));
-$("refresh").addEventListener("click",refresh);
-refresh();setInterval(refresh,60000);
+$("refresh").addEventListener("click",()=>{Promise.all([loadAlpha(),loadTicker(),loadOI()]).then(()=>{dirty=true;$("err").style.display="none"}).catch(fail)});
+init();connect();
+setInterval(()=>{if(dirty){dirty=false;draw()}},1000);
+setInterval(()=>{if(loaded)loadOI().then(()=>{dirty=true}).catch(()=>{})},30000);
+setInterval(()=>{if(loaded)loadAlpha().then(()=>{dirty=true}).catch(()=>{})},60000);
 </script>
 </body>
 </html>
